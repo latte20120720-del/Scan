@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title></title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #000; color: #fff;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow: hidden;
+  }
+  video {
+    width: 100vw; height: 100vh;
+    object-fit: cover;
+  }
+  #topRight {
+    position: fixed;
+    top: 0; right: 0;
+    width: 80px; height: 80px;
+    z-index: 10;
+  }
+  #controls {
+    position: fixed;
+    bottom: 20px; left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+  }
+  button {
+    padding: 10px 14px;
+    border: none; border-radius: 6px;
+    background: #fff; color: #000;
+    font-size: 14px;
+  }
+  #admin {
+    position: fixed; inset: 0;
+    background: #000;
+    padding: 20px;
+    display: none;
+    z-index: 20;
+  }
+  #admin input {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 10px;
+    font-size: 16px;
+  }
+</style>
+</head>
+<body>
+
+<div id="topRight"></div>
+
+<video id="video" autoplay playsinline></video>
+
+<div id="controls">
+  <button onclick="switchCamera()">切換鏡頭</button>
+</div>
+
+<div id="admin">
+  <input id="qrInput" placeholder="新增可用 QR / 條碼內容">
+  <button onclick="addCode()">新增</button>
+  <ul id="codeList"></ul>
+  <button onclick="exitAdmin()">離開</button>
+</div>
+
+<script>
+let video = document.getElementById('video');
+let currentFacing = 'environment';
+let stream;
+let allowedCodes = JSON.parse(localStorage.getItem('allowedCodes') || '[]');
+let lastScan = '';
+let tapCount = 0;
+let tapTimer;
+
+/* QR + 條碼 */
+const detector = ('BarcodeDetector' in window)
+  ? new BarcodeDetector({
+      formats: ['qr_code','code_128','ean_13','ean_8','upc_a','upc_e']
+    })
+  : null;
+
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: currentFacing }
+  });
+  video.srcObject = stream;
+}
+startCamera();
+
+function switchCamera() {
+  currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+  startCamera();
+}
+
+/* 演唱會事故級錯誤音 */
+function playErrorSound() {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const low = ctx.createOscillator();
+  const high = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  low.type = 'sawtooth';
+  low.frequency.value = 80;
+  high.type = 'square';
+  high.frequency.value = 1400;
+
+  gain.gain.value = 0.9;
+  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+
+  low.connect(gain);
+  high.connect(gain);
+  gain.connect(ctx.destination);
+
+  low.start();
+  high.start();
+  low.stop(ctx.currentTime + 0.6);
+  high.stop(ctx.currentTime + 0.2);
+}
+
+/* 畫面閃光 */
+function flash(color) {
+  const f = document.createElement('div');
+  f.style.position = 'fixed';
+  f.style.inset = 0;
+  f.style.background = color;
+  f.style.opacity = '0.8';
+  f.style.zIndex = 9999;
+  document.body.appendChild(f);
+  setTimeout(() => f.remove(), 120);
+}
+
+async function scanLoop() {
+  if (!detector) return;
+  try {
+    const codes = await detector.detect(video);
+    if (codes.length) {
+      const value = codes[0].rawValue;
+      if (value !== lastScan) {
+        lastScan = value;
+        if (allowedCodes.includes(value)) {
+          flash('#fff');          // 成功：白閃
+        } else {
+          flash('#f00');          // 失敗：紅閃
+          playErrorSound();       // 警示音
+        }
+        setTimeout(() => lastScan = '', 1200);
+      }
+    }
+  } catch {}
+  requestAnimationFrame(scanLoop);
+}
+scanLoop();
+
+/* 真彩蛋管理模式：右上角連點 3 下 + 密碼 0000 */
+document.getElementById('topRight').addEventListener('click', () => {
+  tapCount++;
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => tapCount = 0, 600);
+  if (tapCount === 3) {
+    const pw = prompt('');
+    if (pw === '0000') {
+      document.getElementById('admin').style.display = 'block';
+      renderList();
+    }
+    tapCount = 0;
+  }
+});
+
+function addCode() {
+  const val = document.getElementById('qrInput').value.trim();
+  if (!val) return;
+  allowedCodes.push(val);
+  localStorage.setItem('allowedCodes', JSON.stringify(allowedCodes));
+  document.getElementById('qrInput').value = '';
+  renderList();
+}
+
+function renderList() {
+  const ul = document.getElementById('codeList');
+  ul.innerHTML = '';
+  allowedCodes.forEach(c => {
+    const li = document.createElement('li');
+    li.textContent = c;
+    ul.appendChild(li);
+  });
+}
+
+function exitAdmin() {
+  document.getElementById('admin').style.display = 'none';
+}
+</script>
+
+</body>
+</html>
